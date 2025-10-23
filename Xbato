@@ -1,0 +1,137 @@
+mihon-xbato-extension/
+├── src/
+│   ├── main/
+│   │   ├── java/
+│   │   │   └── xyz/mihon/source/
+│   │   │       └── XbatoSource.kt
+│   │   └── res/
+│   │       └── values/
+│   │           └── strings.xml
+├── build.gradle
+└── AndroidManifest.xml
+package xyz.mihon.source
+
+import eu.kanade.tachiyomi.source.online.HttpSource
+import eu.kanade.tachiyomi.source.model.*
+import okhttp3.Request
+import okhttp3.Response
+import org.jsoup.nodes.Document
+import org.jsoup.nodes.Element
+import org.jsoup.Jsoup
+
+class XbatoSource : HttpSource() {
+
+    override val name = "Xbato"
+    override val baseUrl = "https://xbato.com/v3x"
+    override val lang = "pt"
+    override val supportsLatest = true
+
+    // Lista de Mangás Populares
+    override fun popularMangaRequest(page: Int): Request {
+        return GET("$baseUrl/manhwas?page=$page")
+    }
+
+    override fun popularMangaParse(response: Response): MangasPage {
+        val document = response.asJsoup()
+        val mangas = document.select("div.manga-card").map { element ->
+            mangaFromElement(element)
+        }
+        val hasNextPage = document.select("a.next-page").isNotEmpty()
+        return MangasPage(mangas, hasNextPage)
+    }
+
+    private fun mangaFromElement(element: Element): SManga {
+        val manga = SManga.create()
+        manga.title = element.select("h3.manga-title").text()
+        manga.url = element.select("a").attr("href")
+        manga.thumbnail_url = element.select("img").attr("src")
+        return manga
+    }
+
+    // Busca
+    override fun searchMangaRequest(page: Int, query: String, filters: FilterList): Request {
+        return GET("$baseUrl/search?query=$query&page=$page")
+    }
+
+    override fun searchMangaParse(response: Response): MangasPage {
+        return popularMangaParse(response)
+    }
+
+    // Detalhes do Mangá
+    override fun fetchMangaDetails(manga: SManga): SManga {
+        val document = client.newCall(GET("$baseUrl${manga.url}")).execute().asJsoup()
+        manga.author = document.select("span.author-name").text()
+        manga.genre = document.select("span.genre").joinToString(", ") { it.text() }
+        manga.description = document.select("div.description").text()
+        manga.status = parseStatus(document.select("span.status").text())
+        return manga
+    }
+
+    private fun parseStatus(status: String): Int {
+        return when (status.lowercase()) {
+            "ongoing" -> SManga.ONGOING
+            "completed" -> SManga.COMPLETED
+            else -> SManga.UNKNOWN
+        }
+    }
+
+    // Lista de capítulos
+    override fun fetchChapterList(manga: SManga): List<SChapter> {
+        val document = client.newCall(GET("$baseUrl${manga.url}")).execute().asJsoup()
+        return document.select("ul.chapter-list li a").map { element ->
+            val chapter = SChapter.create()
+            chapter.name = element.text()
+            chapter.url = element.attr("href")
+            chapter
+        }.reversed()
+    }
+
+    // Páginas do capítulo
+    override fun fetchPageList(chapter: SChapter): List<Page> {
+        val document = client.newCall(GET("$baseUrl${chapter.url}")).execute().asJsoup()
+        return document.select("div.page-container img").mapIndexed { index, element ->
+            Page(index, "", element.attr("src"))
+        }
+    }
+
+    // Helper
+    private fun Response.asJsoup(): Document = Jsoup.parse(this.body?.string())
+}
+<resources>
+    <string name="app_name">Xbato Extension</string>
+</resources>
+plugins {
+    id 'com.android.library'
+    id 'kotlin-android'
+}
+
+android {
+    namespace 'xyz.mihon.source'
+    compileSdk 34
+
+    defaultConfig {
+        minSdk 21
+        targetSdk 34
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    kotlinOptions {
+        jvmTarget = '17'
+    }
+}
+
+dependencies {
+    implementation "org.jetbrains.kotlin:kotlin-stdlib:1.9.10"
+    implementation "com.squareup.okhttp3:okhttp:4.11.0"
+    implementation "org.jsoup:jsoup:1.17.1"
+}
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="xyz.mihon.source">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+
+</manifest>
